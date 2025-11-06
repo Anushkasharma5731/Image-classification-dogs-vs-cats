@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cats vs Dogs — Image Classifier</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#7dd3fc;--muted:#94a3b8}
+    *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{margin:0;padding:32px;background:linear-gradient(180deg,#071029 0%, #081226 100%);color:#e6eef8}
+    .wrap{max-width:900px;margin:0 auto}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    p.lead{margin:4px 0 18px;color:var(--muted)}
+    .grid{display:grid;grid-template-columns:360px 1fr;gap:18px}
+    .card{background:var(--card);padding:16px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,.6)}
+    .drop{border:2px dashed rgba(255,255,255,.06);padding:12px;border-radius:8px;text-align:center;cursor:pointer}
+    .drop.dragover{border-color:rgba(125,211,252,.6);box-shadow:0 6px 18px rgba(125,211,252,.06)}
+    #preview{display:block;max-width:100%;max-height:360px;margin:12px auto;border-radius:8px;object-fit:contain}
+    .controls{display:flex;gap:8px;justify-content:center;margin-top:8px}
+    button{background:transparent;border:1px solid rgba(255,255,255,.06);padding:8px 12px;border-radius:8px;color:inherit;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,#0369a1,#7dd3fc);color:#022; border:none}
+    .status{font-size:13px;color:var(--muted);text-align:center;margin-top:8px}
+    .results{display:flex;flex-direction:column;gap:12px}
+    .result-header{display:flex;justify-content:space-between;align-items:center}
+    .big-label{font-weight:700;font-size:20px}
+    .prob-bar{height:10px;border-radius:999px;background:rgba(255,255,255,.06);overflow:hidden}
+    .prob-fill{height:100%;width:0%;background:linear-gradient(90deg,#7dd3fc,#0284c7)}
+    .pred-row{display:flex;flex-direction:column;gap:6px}
+    ul.pred-list{list-style:none;padding:0;margin:0}
+    li.pred{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.02)}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:820px){.grid{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path d="M12 2c2.2 0 4 1.8 4 4v1h2a1 1 0 0 1 1 1v3h-1v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-8H5V8a1 1 0 0 1 1-1h2V6c0-2.2 1.8-4 4-4z" fill="#7dd3fc"/>
+      </svg>
+      <div>
+        <h1>Cats vs Dogs — In-browser CNN (MobileNet)</h1>
+        <p class="lead">Upload an image; the page runs a CNN in your browser and shows whether it thinks the picture is a cat or a dog.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: Upload + Preview -->
+      <div class="card">
+        <div id="drop" class="drop" tabindex="0">
+          <div style="font-weight:600">Drop image here or click to select</div>
+          <div style="font-size:13px;color:var(--muted);margin-top:6px">PNG / JPG / JPEG. Recommended ≤ 2MB.</div>
+          <img id="preview" src="" alt="preview" style="display:none"/>
+          <input id="fileInput" type="file" accept="image/*" style="display:none" />
+          <div class="controls">
+            <button id="pickBtn">Choose file</button>
+            <button id="clearBtn">Clear</button>
+          </div>
+        </div>
+        <div class="status" id="status">Model not loaded yet.</div>
+      </div>
+
+      <!-- RIGHT: Results -->
+      <div class="card">
+        <div class="results">
+          <div class="result-header">
+            <div>
+              <div style="color:var(--muted);font-size:13px">Prediction</div>
+              <div class="big-label" id="finalLabel">—</div>
+            </div>
+            <div style="text-align:right">
+              <div style="color:var(--muted);font-size:13px">Confidence</div>
+              <div id="topProb" style="font-weight:700">—</div>
+            </div>
+          </div>
+
+          <div>
+            <div style="color:var(--muted);font-size:13px;margin-bottom:8px">Top predictions (from MobileNet)</div>
+            <div class="pred-row">
+              <ul id="predList" class="pred-list"></ul>
+            </div>
+          </div>
+
+          <div style="color:var(--muted);font-size:13px">Notes</div>
+          <ul style="color:var(--muted);font-size:13px;margin:6px 0 0 18px">
+            <li>Uses MobileNet (ImageNet) model in-browser; it recognizes many classes — we map labels containing "cat" or "dog" to a simple Cat/Dog answer.</li>
+            <li>For production or higher accuracy on your dataset, train a custom CNN and convert to TensorFlow.js format.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <footer>Model runs locally in your browser — no images are sent to any server.</footer>
+  </div>
+
+  <!-- TensorFlow.js and MobileNet -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.0/dist/mobilenet.min.js"></script>
+
+  <script>
+    (async () => {
+      const statusEl = document.getElementById('status');
+      const drop = document.getElementById('drop');
+      const fileInput = document.getElementById('fileInput');
+      const pickBtn = document.getElementById('pickBtn');
+      const clearBtn = document.getElementById('clearBtn');
+      const preview = document.getElementById('preview');
+      const predList = document.getElementById('predList');
+      const finalLabel = document.getElementById('finalLabel');
+      const topProb = document.getElementById('topProb');
+
+      // Load MobileNet
+      statusEl.textContent = 'Loading MobileNet model… (this may take a few seconds)';
+      let model;
+      try {
+        model = await mobilenet.load({version:2, alpha:1.0});
+        statusEl.textContent = 'Model loaded — ready.';
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'Failed to load model. Check console.';
+        return;
+      }
+
+      // Helpers
+      function isCatOrDog(className) {
+        if (!className) return null;
+        const lower = className.toLowerCase();
+        if (lower.includes('cat')) return 'Cat';
+        if (lower.includes('dog')) return 'Dog';
+        return null;
+      }
+
+      function renderPredictions(preds) {
+        predList.innerHTML = '';
+        if (!preds || preds.length === 0) return;
+        preds.forEach((p) => {
+          const li = document.createElement('li');
+          li.className = 'pred';
+          li.innerHTML = `
+            <div style="font-size:14px">${escapeHtml(p.className)}</div>
+            <div style="text-align:right;min-width:80px">
+              <div style="font-weight:700">${(p.probability*100).toFixed(1)}%</div>
+              <div class="prob-bar" aria-hidden>
+                <div class="prob-fill" style="width:${(p.probability*100).toFixed(1)}%"></div>
+              </div>
+            </div>
+          `;
+          predList.appendChild(li);
+        });
+      }
+
+      function escapeHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+      async function classifyImageFromElement(imgEl) {
+        statusEl.textContent = 'Classifying…';
+        finalLabel.textContent = '—';
+        topProb.textContent = '—';
+        try {
+          // model.classify works with <img> element
+          const preds = await model.classify(imgEl, 5);
+          renderPredictions(preds);
+          if (preds.length === 0) {
+            finalLabel.textContent = 'Unknown';
+            topProb.textContent = '—';
+            statusEl.textContent = 'No predictions returned.';
+            return;
+          }
+          const top = preds[0];
+          const mapped = isCatOrDog(top.className);
+          finalLabel.textContent = mapped ? mapped : 'Unknown';
+          topProb.textContent = `${(top.probability*100).toFixed(1)}% — ${top.className}`;
+          statusEl.textContent = 'Done.';
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = 'Error during classification. See console.';
+        }
+      }
+
+      // File handling
+      function handleFile(file) {
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          alert('Please select an image file.');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          preview.src = e.target.result;
+          preview.style.display = 'block';
+          // Wait image load before classifying
+          preview.onload = () => classifyImageFromElement(preview);
+        };
+        reader.readAsDataURL(file);
+      }
+
+      // UI wiring
+      pickBtn.addEventListener('click', () => fileInput.click());
+      clearBtn.addEventListener('click', () => {
+        preview.style.display = 'none';
+        preview.src = '';
+        predList.innerHTML = '';
+        finalLabel.textContent = '—';
+        topProb.textContent = '—';
+        statusEl.textContent = 'Cleared.';
+        fileInput.value = '';
+      });
+
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+      });
+
+      // Drag & drop
+      ['dragenter','dragover'].forEach(ev=>{
+        drop.addEventListener(ev, (e)=>{ e.preventDefault(); e.stopPropagation(); drop.classList.add('dragover'); });
+      });
+      ['dragleave','drop'].forEach(ev=>{
+        drop.addEventListener(ev, (e)=>{ e.preventDefault(); e.stopPropagation(); drop.classList.remove('dragover'); });
+      });
+      drop.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        const f = dt && dt.files && dt.files[0];
+        if (f) handleFile(f);
+      });
+      // Click on drop zone triggers file select
+      drop.addEventListener('click', ()=>fileInput.click());
+      drop.addEventListener('keypress', (e)=>{ if(e.key === 'Enter' || e.key === ' ') fileInput.click(); });
+
+      // Accessibility: allow paste image
+      window.addEventListener('paste', (e) => {
+        const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+        for (const it of items) {
+          if (it.kind === 'file' && it.type.startsWith('image/')) {
+            handleFile(it.getAsFile());
+            return;
+          }
+        }
+      });
+
+    })();
+  </script>
+</body>
+</html>
